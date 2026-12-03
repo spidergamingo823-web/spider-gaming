@@ -1,20 +1,24 @@
 import React, { useState, useEffect } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Navbar from '../components/Navbar.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useLoading } from '../context/LoadingContext.jsx'
 import { fileToBase64, fmtDate } from '../utils/helpers'
 
-function UploadForm({ addMod, categories }) {
-  const [f, setF] = useState({ name: '', version: '', desc: '', source: '', yt: '', category: categories[0]?.name || '' })
+function UploadForm({ addMod, categories, presetCategory, notify }) {
+  const { triggerLoading } = useLoading()
+  const [f, setF] = useState({ name: '', version: '', desc: '', source: '', yt: '', category: presetCategory || categories[0]?.name || '' })
   const [thumb, setThumb] = useState(null)
   const [images, setImages] = useState([])
 
-  // Keep category in sync with the live categories list -- fixes cases where
-  // the form mounted before a category existed and the field was left empty.
   useEffect(() => {
-    if (categories.length > 0 && !categories.find(c => c.name === f.category)) {
+    if (presetCategory && categories.find(c => c.name === presetCategory)) {
+      setF(prev => ({ ...prev, category: presetCategory }))
+    } else if (categories.length > 0 && !categories.find(c => c.name === f.category)) {
       setF(prev => ({ ...prev, category: categories[0].name }))
     }
-  }, [categories])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories, presetCategory])
 
   const handleThumb = async (e) => {
     if (e.target.files[0]) setThumb(await fileToBase64(e.target.files[0]))
@@ -26,32 +30,46 @@ function UploadForm({ addMod, categories }) {
     setImages([...images, ...b64s])
   }
 
-  const removeImage = (i) => setImages(images.filter((_, j) => j !== i))
+  const removeImage = (i) => {
+    triggerLoading({
+      title: 'Removing Image',
+      subtitle: 'Updating gallery attachments...',
+      onComplete: () => setImages(images.filter((_, j) => j !== i))
+    })
+  }
 
   const submit = (e) => {
     e.preventDefault()
     if (!f.name || !f.version || !thumb) {
-      alert('Mod Name, Version and Thumbnail are required')
+      notify('error', 'Mod Name, Version and Thumbnail are required.')
       return
     }
     if (categories.length === 0) {
-      alert('Please add a category first, in the Categories tab')
+      notify('error', 'Please add a category first in the Categories tab.')
       return
     }
     if (!f.category) {
-      alert('Please select a category')
+      notify('error', 'Please select a category.')
       return
     }
-    addMod({ ...f, thumb, images, id: Date.now(), uploadedAt: new Date().toISOString() })
-    setF({ name: '', version: '', desc: '', source: '', yt: '', category: categories[0]?.name || '' })
-    setThumb(null)
-    setImages([])
-    alert('Mod uploaded!')
+
+    const payload = { ...f, thumb, images, id: Date.now(), uploadedAt: new Date().toISOString() }
+    triggerLoading({
+      title: 'Uploading Mod Package',
+      subtitle: `Publishing ${f.name} v${f.version} to ${f.category}...`,
+      onComplete: () => {
+        addMod(payload)
+        setF({ name: '', version: '', desc: '', source: '', yt: '', category: categories[0]?.name || '' })
+        setThumb(null)
+        setImages([])
+        notify('success', `${payload.name} v${payload.version} published successfully!`)
+      }
+    })
   }
 
   return (
     <div className="card-sg mb-4">
-      <h4 className="mb-3">Upload New Mod</h4>
+      <h4 className="mb-3 fw-bold">Upload New Mod</h4>
       <form onSubmit={submit}>
         <div className="row">
           <div className="col-md-6">
@@ -89,7 +107,7 @@ function UploadForm({ addMod, categories }) {
           <div className="col-12">
             <label className="sg-label">Thumbnail Image * (main image shown to users)</label>
             <input type="file" accept="image/*" className="form-control-sg" onChange={handleThumb} />
-            {thumb && <div className="imgrow"><div className="imgchip"><img src={thumb} /></div></div>}
+            {thumb && <div className="imgrow"><div className="imgchip"><img src={thumb} alt="Thumbnail" /></div></div>}
           </div>
           <div className="col-12">
             <label className="sg-label">Additional Images</label>
@@ -97,20 +115,21 @@ function UploadForm({ addMod, categories }) {
             <div className="imgrow">
               {images.map((img, i) => (
                 <div className="imgchip" key={i}>
-                  <img src={img} />
+                  <img src={img} alt={`Extra ${i + 1}`} />
                   <div className="rm" onClick={() => removeImage(i)}>×</div>
                 </div>
               ))}
             </div>
           </div>
         </div>
-        <button className="btn-sg-main mt-4">⬆ Upload Mod</button>
+        <button type="submit" className="btn-sg-main mt-4">⬆ Upload Mod</button>
       </form>
     </div>
   )
 }
 
-function EditModModal({ mod, categories, onSave, onClose }) {
+function EditModModal({ mod, categories, onSave, onClose, notify }) {
+  const { triggerLoading } = useLoading()
   const [f, setF] = useState({
     name: mod.name, version: mod.version, desc: mod.desc || '',
     source: mod.source || '', yt: mod.yt || '', category: mod.category || categories[0]?.name || ''
@@ -126,24 +145,42 @@ function EditModModal({ mod, categories, onSave, onClose }) {
     const b64s = await Promise.all(files.map(fileToBase64))
     setImages([...images, ...b64s])
   }
-  const removeImage = (i) => setImages(images.filter((_, j) => j !== i))
+  const removeImage = (i) => {
+    triggerLoading({
+      title: 'Removing Image',
+      subtitle: 'Updating mod gallery...',
+      onComplete: () => setImages(images.filter((_, j) => j !== i))
+    })
+  }
 
   const save = (e) => {
     e.preventDefault()
     if (!f.name || !f.version || !thumb) {
-      alert('Mod Name, Version and Thumbnail are required')
+      notify('error', 'Mod Name, Version and Thumbnail are required.')
       return
     }
-    onSave({ ...f, thumb, images })
+    triggerLoading({
+      title: 'Saving Changes',
+      subtitle: `Updating ${f.name} v${f.version}...`,
+      onComplete: () => onSave({ ...f, thumb, images })
+    })
+  }
+
+  const handleCancel = () => {
+    triggerLoading({
+      title: 'Closing Editor',
+      subtitle: 'Returning to mod list...',
+      onComplete: () => onClose()
+    })
   }
 
   return (
-    <div className="modal d-block" tabIndex="-1" style={{ background: 'rgba(0,0,0,.7)' }} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal d-block" tabIndex="-1" style={{ background: 'rgba(0,0,0,.78)', backdropFilter: 'blur(6px)' }} onClick={(e) => e.target === e.currentTarget && handleCancel()}>
       <div className="modal-dialog modal-dialog-centered modal-lg">
-        <div className="modal-content modal-content-sg p-3">
+        <div className="modal-content modal-content-sg p-4">
           <div className="d-flex justify-content-between align-items-center mb-2">
-            <h4 className="mb-0">Edit Mod</h4>
-            <button className="btn-close btn-close-white" onClick={onClose}></button>
+            <h4 className="mb-0 fw-bold">Edit Mod</h4>
+            <button type="button" className="btn-close btn-close-white" onClick={handleCancel}></button>
           </div>
           <form onSubmit={save}>
             <div className="row">
@@ -176,7 +213,7 @@ function EditModModal({ mod, categories, onSave, onClose }) {
               <div className="col-12">
                 <label className="sg-label">Thumbnail Image *</label>
                 <input type="file" accept="image/*" className="form-control-sg" onChange={handleThumb} />
-                {thumb && <div className="imgrow"><div className="imgchip"><img src={thumb} /></div></div>}
+                {thumb && <div className="imgrow"><div className="imgchip"><img src={thumb} alt="Thumbnail" /></div></div>}
               </div>
               <div className="col-12">
                 <label className="sg-label">Additional Images</label>
@@ -184,7 +221,7 @@ function EditModModal({ mod, categories, onSave, onClose }) {
                 <div className="imgrow">
                   {images.map((img, i) => (
                     <div className="imgchip" key={i}>
-                      <img src={img} />
+                      <img src={img} alt={`Extra ${i + 1}`} />
                       <div className="rm" onClick={() => removeImage(i)}>×</div>
                     </div>
                   ))}
@@ -193,7 +230,7 @@ function EditModModal({ mod, categories, onSave, onClose }) {
             </div>
             <div className="d-flex gap-2 mt-4">
               <button type="submit" className="btn-sg-main">Save Changes</button>
-              <button type="button" className="btn-sg-ghost" onClick={onClose}>Cancel</button>
+              <button type="button" className="btn-sg-ghost" onClick={handleCancel}>Cancel</button>
             </div>
           </form>
         </div>
@@ -202,12 +239,32 @@ function EditModModal({ mod, categories, onSave, onClose }) {
   )
 }
 
-function ManageList({ mods, deleteMod, categories, updateMod }) {
+function ManageList({ mods, deleteMod, categories, updateMod, notify }) {
+  const { triggerLoading } = useLoading()
   const [editing, setEditing] = useState(null)
+
+  const openEditor = (m) => {
+    triggerLoading({
+      title: 'Loading Mod Editor',
+      subtitle: `Opening details for ${m.name}...`,
+      onComplete: () => setEditing(m)
+    })
+  }
+
+  const handleDelete = (m) => {
+    triggerLoading({
+      title: 'Deleting Mod',
+      subtitle: `Removing ${m.name} from repository...`,
+      onComplete: () => {
+        deleteMod(m.id)
+        notify('success', `${m.name} deleted.`)
+      }
+    })
+  }
 
   return (
     <div className="card-sg">
-      <h4 className="mb-3">Manage Mods ({mods.length})</h4>
+      <h4 className="mb-3 fw-bold">Manage Mods ({mods.length})</h4>
       {mods.length === 0 ? (
         <div className="empty-sg">No mods uploaded yet.</div>
       ) : (
@@ -219,14 +276,14 @@ function ManageList({ mods, deleteMod, categories, updateMod }) {
             <tbody>
               {mods.map(m => (
                 <tr key={m.id}>
-                  <td><img src={m.thumb} /></td>
+                  <td><img src={m.thumb} alt={m.name} /></td>
                   <td>{m.name}</td>
                   <td><span className="badge-sg">{m.category || '—'}</span></td>
                   <td>v{m.version}</td>
                   <td>{fmtDate(m.uploadedAt)}</td>
                   <td className="d-flex gap-2">
-                    <button className="btn-sg-ghost" onClick={() => setEditing(m)}>Edit</button>
-                    <button className="btn-sg-danger" onClick={() => deleteMod(m.id)}>Delete</button>
+                    <button type="button" className="btn-sg-ghost" onClick={() => openEditor(m)}>Edit</button>
+                    <button type="button" className="btn-sg-danger" onClick={() => handleDelete(m)}>Delete</button>
                   </td>
                 </tr>
               ))}
@@ -238,31 +295,55 @@ function ManageList({ mods, deleteMod, categories, updateMod }) {
         <EditModModal
           mod={editing}
           categories={categories}
+          notify={notify}
           onClose={() => setEditing(null)}
-          onSave={(updates) => { updateMod(editing.id, updates); setEditing(null) }}
+          onSave={(updates) => {
+            updateMod(editing.id, updates)
+            setEditing(null)
+            notify('success', `${updates.name} updated successfully!`)
+          }}
         />
       )}
     </div>
   )
 }
 
-function CategoryManager({ categories, addCategory, deleteCategory, mods }) {
+function CategoryManager({ categories, addCategory, deleteCategory, mods, notify }) {
+  const { triggerLoading } = useLoading()
   const [name, setName] = useState('')
   const [err, setErr] = useState('')
 
   const submit = (e) => {
     e.preventDefault()
-    const res = addCategory(name)
-    if (!res.ok) { setErr(res.error); return }
     setErr('')
-    setName('')
+    triggerLoading({
+      title: 'Adding Category',
+      subtitle: `Creating ${name.trim() || 'new'} category...`,
+      onComplete: () => {
+        const res = addCategory(name)
+        if (!res.ok) { setErr(res.error); return }
+        setName('')
+        notify('success', 'Category added!')
+      }
+    })
+  }
+
+  const handleDelete = (c) => {
+    triggerLoading({
+      title: 'Deleting Category',
+      subtitle: `Removing ${c.name}...`,
+      onComplete: () => {
+        deleteCategory(c.id)
+        notify('success', `Category "${c.name}" deleted.`)
+      }
+    })
   }
 
   const countFor = (catName) => mods.filter(m => m.category === catName).length
 
   return (
     <div className="card-sg">
-      <h4 className="mb-3">Categories</h4>
+      <h4 className="mb-3 fw-bold">Categories</h4>
       <form onSubmit={submit} className="d-flex gap-2 flex-wrap mb-4">
         <input
           className="form-control-sg"
@@ -273,7 +354,7 @@ function CategoryManager({ categories, addCategory, deleteCategory, mods }) {
         />
         <button className="btn-sg-main" type="submit">+ Add Category</button>
       </form>
-      {err && <div className="text-danger mb-3" style={{ fontSize: '.8rem' }}>{err}</div>}
+      {err && <div className="sg-auth-alert mb-3">{err}</div>}
 
       {categories.length === 0 ? (
         <div className="empty-sg">No categories yet. Add your first one above (e.g. Maps, Cars, Buses).</div>
@@ -286,7 +367,11 @@ function CategoryManager({ categories, addCategory, deleteCategory, mods }) {
                 <tr key={c.id}>
                   <td>{c.name}</td>
                   <td>{countFor(c.name)}</td>
-                  <td><button className="btn-sg-danger" onClick={() => deleteCategory(c.id)}>Delete</button></td>
+                  <td>
+                    <button type="button" className="btn-sg-danger" onClick={() => handleDelete(c)}>
+                      Delete
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -298,22 +383,62 @@ function CategoryManager({ categories, addCategory, deleteCategory, mods }) {
 }
 
 export default function AdminDashboard() {
-  const { mods, addMod, deleteMod, updateMod, categories, addCategory, deleteCategory } = useAuth()
-  const [tab, setTab] = useState('upload')
+  const { mods, addMod, deleteMod, updateMod, categories, addCategory, deleteCategory, usersCount } = useAuth()
+  const { triggerLoading } = useLoading()
+  const [searchParams] = useSearchParams()
+  const presetCategory = searchParams.get('category') || ''
+  const [tab, setTab] = useState(searchParams.get('tab') || 'upload')
+  const [notice, setNotice] = useState(null)
+
+  const notify = (type, message) => {
+    setNotice({ type, message })
+    setTimeout(() => setNotice(null), 4000)
+  }
+
+  const switchTab = (nextTab, label) => {
+    if (nextTab === tab) return
+    triggerLoading({
+      title: `Loading ${label}`,
+      subtitle: `Switching admin workspace to ${label.toLowerCase()}...`,
+      onComplete: () => setTab(nextTab)
+    })
+  }
 
   return (
-    <div>
+    <div className="d-flex flex-column min-vh-100">
       <Navbar />
-      <div className="container py-4">
-        <div className="d-flex gap-2 mb-4 flex-wrap">
-          <div className={`tab ${tab === 'upload' ? 'active' : ''}`} onClick={() => setTab('upload')}>Upload</div>
-          <div className={`tab ${tab === 'manage' ? 'active' : ''}`} onClick={() => setTab('manage')}>Manage</div>
-          <div className={`tab ${tab === 'categories' ? 'active' : ''}`} onClick={() => setTab('categories')}>Categories</div>
+      <div className="container py-4 flex-grow-1">
+        <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+          <div>
+            <h3 className="mb-1 fw-bold">Admin Control Center</h3>
+            <div style={{ fontSize: '.82rem', color: 'var(--muted)' }}>
+              {mods.length} mods · {categories.length} categories · {usersCount} registered player{usersCount === 1 ? '' : 's'}
+            </div>
+          </div>
+
+          <div className="d-flex gap-2 flex-wrap">
+            <button type="button" className={`tab ${tab === 'upload' ? 'active' : ''}`} onClick={() => switchTab('upload', 'Upload Mod')}>
+              Upload
+            </button>
+            <button type="button" className={`tab ${tab === 'manage' ? 'active' : ''}`} onClick={() => switchTab('manage', 'Manage Mods')}>
+              Manage
+            </button>
+            <button type="button" className={`tab ${tab === 'categories' ? 'active' : ''}`} onClick={() => switchTab('categories', 'Categories')}>
+              Categories
+            </button>
+          </div>
         </div>
-        {tab === 'upload' && <UploadForm addMod={addMod} categories={categories} />}
-        {tab === 'manage' && <ManageList mods={mods} deleteMod={deleteMod} updateMod={updateMod} categories={categories} />}
+
+        {notice && (
+          <div className={`sg-notice ${notice.type === 'error' ? 'error' : 'success'} mb-3`}>
+            {notice.message}
+          </div>
+        )}
+
+        {tab === 'upload' && <UploadForm addMod={addMod} categories={categories} presetCategory={presetCategory} notify={notify} />}
+        {tab === 'manage' && <ManageList mods={mods} deleteMod={deleteMod} updateMod={updateMod} categories={categories} notify={notify} />}
         {tab === 'categories' && (
-          <CategoryManager categories={categories} addCategory={addCategory} deleteCategory={deleteCategory} mods={mods} />
+          <CategoryManager categories={categories} addCategory={addCategory} deleteCategory={deleteCategory} mods={mods} notify={notify} />
         )}
       </div>
     </div>
